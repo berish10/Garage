@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>로스트 시티 점수 계산기</title>
-<meta name="claude:search" content="보드게임 로스트 시티(Lost Cities)의 2인용 점수 계산기. 탐험 색깔별로 낸 숫자 카드와 투자 카드를 눌러 고르면 탐험별 점수와 계산식, 라운드 점수, 누적 점수가 바로 나온다. 휴대폰 화면에 맞춘 한 열 구성으로, 색깔별 카드 칸과 라운드 기록표가 있다. 로스트시티 스코어 계산기, 점수판.">
+<meta name="claude:search" content="보드게임 로스트 시티(Lost Cities)의 2인용 점수 계산기. 놓인 카드를 카메라로 찍으면 카드를 읽어 사진 위에 탐험별 점수를 표시하고, 숫자 카드와 투자 카드를 직접 눌러 고칠 수도 있다. 카드를 고르면 탐험별 점수와 계산식, 라운드 점수, 누적 점수가 바로 나온다. 휴대폰 화면에 맞춘 한 열 구성으로, 색깔별 카드 칸과 라운드 기록표가 있다. 로스트시티 스코어 계산기, 점수판.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap" rel="stylesheet">
@@ -195,6 +195,44 @@ h1 {
 
 .hint { color: var(--muted); font-size: 13px; margin: 0; }
 
+/* 사진으로 카드 읽기 */
+.scan {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scan h2 { font-family: var(--font-display); font-weight: 400; font-size: 20px; margin: 0; }
+.filebtn { position: relative; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.filebtn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.filebtn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.filebtn.off { opacity: .45; }
+.filebtn.off input { pointer-events: none; }
+.shot { position: relative; border-radius: 10px; overflow: hidden; background: #000; }
+.shot img { display: block; width: 100%; }
+.shot.busy img { opacity: .55; }
+.shot-total {
+  position: absolute; left: 8px; top: 8px;
+  background: rgba(0, 0, 0, .74); color: #fff;
+  padding: 4px 10px; border-radius: 8px;
+  font-family: var(--font-display); font-size: 22px; line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.mark {
+  position: absolute; transform: translate(-50%, -50%);
+  background: var(--c); color: var(--on);
+  border: 2px solid #fff; border-radius: 8px;
+  padding: 2px 8px; text-align: center; white-space: nowrap;
+  font-family: var(--font-display); font-size: 22px; line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, .55);
+}
+.mark small { display: block; font-family: var(--font-body); font-size: 11px; font-weight: 600; }
+[hidden] { display: none !important; }
+
 /* 조작 */
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn {
@@ -261,6 +299,29 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
       </button>
     </div>
   </div>
+
+  <section class="scan" aria-labelledby="scanTitle">
+    <h2 id="scanTitle">카메라로 카드 읽기</h2>
+    <p class="hint" id="scanHelp"></p>
+    <div class="actions" id="scanButtons">
+      <label class="btn primary filebtn off" id="camLabel">카메라로 찍기
+        <input type="file" id="photoCam" accept="image/*" capture="environment" disabled>
+      </label>
+      <label class="btn filebtn off" id="pickLabel">사진 고르기
+        <input type="file" id="photoPick" accept="image/*" disabled>
+      </label>
+    </div>
+    <div class="shot" id="shot" hidden>
+      <img id="shotImg" alt="찍은 카드 사진">
+      <div id="marks"></div>
+      <div class="shot-total" id="shotTotal"></div>
+    </div>
+    <p class="hint" id="scanMsg" role="status"></p>
+    <div class="actions">
+      <button class="btn" type="button" id="scanStop" hidden>읽기 멈춤</button>
+      <button class="btn" type="button" id="scanClose" hidden>사진 닫기</button>
+    </div>
+  </section>
 
   <p class="hint" id="hint"></p>
 
@@ -445,10 +506,223 @@ details ul { margin: 6px 0 0; padding-left: 18px; }
       }).join("") + "</tr></tfoot></table>";
   }
 
+  /* ---------- 사진으로 카드 읽기 ---------- */
+  var PROMPT = [
+    "The photo shows cards from the card game Lost Cities laid on a table: one player's expedition columns.",
+    "Each column holds cards of a single color (yellow, blue, white, green, red, or purple), overlapped so that",
+    "usually only the top strip of each card with its number in the corners is visible. Number cards show 2 to 10.",
+    "Editions differ: the card face may be fully colored, or white with the color carried by the digits and a small",
+    "symbol repeated on every card of that color. Judge the color from the digits and symbol, not from the table or",
+    "from the large board tiles above the columns. Treat orange or brown as red, gold as yellow, grey or black as white.",
+    "Wager (investment) cards have no plain number: they show a handshake symbol or a multiplier mark such as x2.",
+    "There are at most 3 wager cards per color and they sit at the top of a column. Do not read x2 as the number 2.",
+    "A column cut off by the edge of the photo still counts: report the cards of it that are readable.",
+    "Read every card you can actually see. Do not guess cards that are hidden or unreadable.",
+    "Reply with only JSON in this shape:",
+    '{"expeditions":[{"color":"yellow","wagers":1,"numbers":[3,5,8],"x":0.2,"y":0.5}],"unsure":"short note or empty string"}',
+    "color is one of yellow, blue, white, green, red, purple. Give one entry per color that has cards.",
+    "x and y are the center of that column in the photo as fractions from 0 to 1 (x from the left, y from the top).",
+    "Put in unsure, in Korean, which cards you could not read with confidence. If no such cards are in the photo, return an empty expeditions array."
+  ].join("\n");
+
+  var sampleFn = null, scan = null, ctl = null, busy = false;
+
+  function scanIdleHelp() {
+    $("scanHelp").textContent = sampleFn
+      ? nameOf(state.active) + " 쪽에 놓인 탐험 줄이 모두 보이게 위에서 찍으세요. 읽은 카드로 " + nameOf(state.active) + "의 이번 라운드 입력을 바꿉니다."
+      : $("scanHelp").textContent;
+  }
+  function setScanButtons(on) {
+    ["Cam", "Pick"].forEach(function (k) {
+      $("photo" + k).disabled = !on;
+      $(k.toLowerCase() === "cam" ? "camLabel" : "pickLabel").classList.toggle("off", !on);
+    });
+  }
+
+  function toJpeg(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+        var cv = document.createElement("canvas");
+        cv.width = Math.round(img.naturalWidth * k);
+        cv.height = Math.round(img.naturalHeight * k);
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url);
+        cv.toBlob(function (b) { b ? resolve(b) : reject(new Error("encode")); }, "image/jpeg", 0.9);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("decode")); };
+      img.src = url;
+    });
+  }
+
+  function errorCopy(code) {
+    switch (code) {
+      case "cancelled": return "읽기를 멈췄습니다.";
+      case "not_granted": case "sampling_disabled": case "not_declared":
+      case "capability_disabled": case "capability_removed": case "images_unavailable":
+        return "이 화면에서는 사진을 Claude에게 보낼 수 없습니다. 아래에서 카드를 직접 눌러 입력하세요.";
+      case "rate_limited": return "요청이 많아 지금은 읽을 수 없습니다. 잠시 뒤에 다시 찍어 주세요.";
+      case "session_expired": return "로그인이 만료되었습니다. 다시 로그인한 뒤 찍어 주세요.";
+      case "image_rejected": return "이 사진은 읽을 수 없습니다. 다른 사진으로 해 보세요.";
+      case "refused": case "empty_completion": case "invalid_json":
+        return "사진에서 카드를 읽지 못했습니다. 카드가 잘 보이게 다시 찍어 주세요.";
+      default: return "연결 문제로 읽지 못했습니다. 다시 찍어 주세요.";
+    }
+  }
+
+  // Claude의 답을 검증해 한 사람 쪽 입력으로 바꾼다.
+  function readAnswer(data) {
+    var side = emptySide(), pos = {}, found = 0;
+    var list = data && Array.isArray(data.expeditions) ? data.expeditions : [];
+    list.forEach(function (x) {
+      if (!x || !side.hasOwnProperty(x.color)) return;
+      var e = side[x.color];
+      var w = Math.round(Number(x.wagers));
+      e.w = w >= 1 && w <= 3 ? w : 0;
+      (Array.isArray(x.numbers) ? x.numbers : []).forEach(function (n) {
+        n = Number(n);
+        if (NUMS.indexOf(n) !== -1 && e.nums.indexOf(n) === -1) e.nums.push(n);
+      });
+      if (e.w + e.nums.length === 0) return;
+      found += e.w + e.nums.length;
+      var px = Number(x.x), py = Number(x.y);
+      if (px >= 0 && px <= 1 && py >= 0 && py <= 1) pos[x.color] = { x: px, y: py };
+    });
+    var unsure = data && typeof data.unsure === "string" ? data.unsure.slice(0, 200) : "";
+    return { side: side, pos: pos, found: found, unsure: unsure };
+  }
+  window.readAnswer = readAnswer;
+
+  function applyScan(player, res) {
+    var other = state.board[1 - player], moved = [];
+    COLORS.forEach(function (c) {
+      var mine = res.side[c.id], theirs = other[c.id];
+      mine.nums.forEach(function (n) {
+        var at = theirs.nums.indexOf(n);
+        if (at !== -1) { theirs.nums.splice(at, 1); moved.push(c.name + " " + n); }
+      });
+      if (theirs.w > 3 - mine.w) { theirs.w = 3 - mine.w; moved.push(c.name + " 투자"); }
+    });
+    state.board[player] = res.side;
+    if (res.side.purple.w + res.side.purple.nums.length > 0 && !state.six) {
+      state.six = true;
+      $("six").checked = true;
+    }
+    return moved;
+  }
+
+  function handlePhoto(file) {
+    if (!file || !sampleFn || busy) return;
+    var player = state.active;
+    busy = true;
+    setScanButtons(false);
+    $("scanStop").hidden = false;
+    $("scanClose").hidden = true;
+    $("scanMsg").textContent = "카드를 읽는 중입니다. 보통 10초에서 1분쯤 걸립니다.";
+    toJpeg(file).then(function (blob) {
+      if (scan) URL.revokeObjectURL(scan.url);
+      scan = { player: player, url: URL.createObjectURL(blob), pos: {}, done: false };
+      $("shotImg").src = scan.url;
+      renderScan();
+      ctl = new AbortController();
+      return sampleFn.json(PROMPT, { images: [blob], signal: ctl.signal, cache: false });
+    }).then(function (data) {
+      var res = readAnswer(data);
+      if (res.found === 0) {
+        $("scanMsg").textContent = "사진에서 카드를 찾지 못했습니다. 탐험 줄이 모두 보이게 다시 찍어 주세요.";
+        return;
+      }
+      var moved = applyScan(player, res);
+      scan.pos = res.pos;
+      scan.done = true;
+      var msg = "카드 " + res.found + "장을 읽어 " + nameOf(player) + "의 입력에 넣었습니다. 틀린 카드는 아래에서 눌러 고치세요.";
+      if (res.unsure) msg += " 확실하지 않은 카드: " + res.unsure;
+      if (moved.length) msg += " " + nameOf(1 - player) + " 쪽에서 뺀 카드: " + moved.join(", ") + ".";
+      $("scanMsg").textContent = msg;
+    }).catch(function (e) {
+      $("scanMsg").textContent = e && e.code ? errorCopy(e.code) : "이 사진 파일을 열 수 없습니다. 다른 사진으로 해 보세요.";
+    }).then(function () {
+      busy = false;
+      ctl = null;
+      setScanButtons(true);
+      $("scanStop").hidden = true;
+      $("scanClose").hidden = !scan;
+      render();
+    });
+  }
+
+  function renderScan() {
+    $("shot").hidden = !scan;
+    if (!scan) { $("marks").textContent = ""; return; }
+    $("shot").classList.toggle("busy", !scan.done);
+    $("shotTotal").hidden = !scan.done;
+    var marks = $("marks");
+    marks.textContent = "";
+    if (!scan.done) return;
+    var p = scan.player;
+    $("shotTotal").textContent = nameOf(p) + " " + fmt(roundScore(p)) + "점";
+    var started = colorsInPlay().filter(function (c) {
+      var e = state.board[p][c.id];
+      return e.w + e.nums.length > 0;
+    });
+    started.forEach(function (c, i) {
+      var e = state.board[p][c.id];
+      var at = scan.pos[c.id] || { x: (i + 0.5) / started.length, y: 0.86 };
+      var m = document.createElement("div");
+      m.className = "mark";
+      m.style.setProperty("--c", c.c);
+      m.style.setProperty("--on", c.on);
+      m.style.left = Math.min(90, Math.max(10, at.x * 100)) + "%";
+      m.style.top = Math.min(92, Math.max(16, at.y * 100)) + "%";
+      var label = document.createElement("small");
+      label.textContent = c.name;
+      m.appendChild(label);
+      m.appendChild(document.createTextNode(fmt(scoreExpedition(e.nums, e.w))));
+      marks.appendChild(m);
+    });
+  }
+
+  ["photoCam", "photoPick"].forEach(function (id) {
+    $(id).addEventListener("change", function () {
+      var f = this.files && this.files[0];
+      this.value = "";
+      handlePhoto(f);
+    });
+  });
+  $("scanStop").addEventListener("click", function () { if (ctl) ctl.abort(); });
+  $("scanClose").addEventListener("click", function () {
+    if (scan) URL.revokeObjectURL(scan.url);
+    scan = null;
+    $("scanClose").hidden = true;
+    $("scanMsg").textContent = "";
+    renderScan();
+  });
+
+  $("scanHelp").textContent = "카드 인식을 준비하는 중입니다.";
+  (function () {
+    var off = function () {
+      $("scanHelp").textContent = "이 화면에서는 카드 인식을 쓸 수 없습니다. 아래에서 카드를 직접 눌러 입력하세요.";
+      $("scanButtons").hidden = true;
+    };
+    if (!window.claude || typeof window.claude.use !== "function") { off(); return; }
+    Promise.resolve(window.claude.use("sample")).then(function (s) {
+      if (!s) return off();
+      return s.limits().then(function (lim) {
+        if (!lim || !lim.images) return off();
+        sampleFn = s;
+        setScanButtons(true);
+        scanIdleHelp();
+      });
+    }).catch(off);
+  })();
+
   function render() {
     renderBoard();
     renderScores();
     renderLog();
+    renderScan();
+    scanIdleHelp();
     save();
   }
 
